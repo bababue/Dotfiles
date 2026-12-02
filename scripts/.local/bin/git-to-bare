@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Wandelt ein normal geklontes Repo in das Bare-Worktree-Layout um:
+#
+#   projekt/                    projekt/
+#   ├── .git/          ──►      ├── .bare/        (das eigentliche Repo)
+#   ├── src/                    ├── .git          (Datei: "gitdir: ./.bare")
+#   └── ...                     └── main/         (Worktree des aktuellen Branches)
+#                                   ├── src/
+#                                   └── ...
+#
+#   git-to-bare [repo-ordner]   (Standard: aktueller Ordner)
+#   git to-bare                 (funktioniert auch als Git-Subcommand)
+#
+# Der Arbeitsstand bleibt komplett erhalten: uncommittete und gestagte Änderungen,
+# untracked/ignored Dateien (.env, node_modules, ...), Stashes, Reflog.
+# Es werden nur Ordner verschoben (rename), nichts kopiert oder neu ausgecheckt.
+# Läuft mit dem macOS-bash 3.2.
+set -euo pipefail
+
+die() { printf 'git-to-bare: %s\n' "$*" >&2; exit 1; }
+
+repo=$(cd "${1:-.}" && git rev-parse --show-toplevel 2>/dev/null) \
+  || die "'${1:-.}' ist kein Git-Repo"
+cd "$repo"
+
+# --- Vorbedingungen --------------------------------------------------------
+[[ -d .git ]] || die "$repo/.git ist kein Ordner (schon ein Worktree oder Bare-Layout?)"
+[[ -e .bare ]] && die "$repo/.bare existiert bereits"
+
+(( $(git worktree list --porcelain | grep -c '^worktree ') == 1 )) \
+  || die "es gibt bereits weitere Worktrees (git worktree list) – bitte erst entfernen"
+
+[[ -f .gitmodules ]] \
+  && die "Repo hat Submodules – deren .git-Pfade würden brechen, Umbau nicht unterstützt"
+
+for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
+  [[ -e .git/$f ]] && die "laufende Operation ($f) – bitte erst abschließen oder abbrechen"
+done
+
+branch=$(git symbolic-ref --quiet --short HEAD) \
+  || die "detached HEAD – bitte erst einen Branch auschecken"
+
+# Ordnername für den Worktree: feature/x -> feature-x
+wt_dir=${branch//\//-}
+
+parent=$(dirname "$repo")
+name=$(basename "$repo")
+tmp="$parent/.$name.to-bare.$$"
+[[ -e $tmp ]] && die "$tmp existiert bereits"
+
+echo "Repo:      $repo"
+echo "Branch:    $branch  →  $repo/$wt_dir/"
+if [[ -n $(git status --porcelain) ]]; then
+  echo "Hinweis:   uncommittete Änderungen vorhanden – sie werden mit übernommen."
+fi
+printf 'Umbauen? [y/N] '
+read -r answer
+[[ $answer == [yYjJ] ]] || { echo "Abgebrochen."; exit 0; }
+
+# --- Umbau -----------------------------------------------------------------
+# Falls unterwegs etwas schiefgeht: sagen, wo die Daten liegen.
+trap 'echo >&2; echo "FEHLER – nichts gelöscht. Arbeitsdateien liegen ggf. in: $tmp" >&2;
+      echo "Git-Daten ggf. in: $repo/.bare" >&2' ERR
+
+cd "$parent"
+
+# 1. Gesamten Ordner beiseiteschieben (gleiches Dateisystem → atomares rename)
+mv "$repo" "$tmp"
+mkdir "$repo"
+
+# 2. .git wird zum Bare-Repo
+mv "$tmp/.git" "$repo/.bare"
+printf 'gitdir: ./.bare\n' > "$repo/.git"
+
+git="git --git-dir=$repo/.bare"
+$git config core.bare true
+$git config --unset core.worktree 2>/dev/null || true
+# Bare-Repos haben standardmäßig kein Reflog – das wollen wir behalten
+$git config core.logAllRefUpdates true
+# Bei normalen Klonen meist schon gesetzt, bei manchen fehlt es
+if $git remote get-url origin >/dev/null 2>&1 \
+   && ! $git config --get remote.origin.fetch >/dev/null; then
+  $git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+fi
+
+# 3. Worktree für den aktuellen Branch anlegen, ohne Dateien auszuchecken
+$git worktree add --no-checkout "$repo/$wt_dir" "$branch" >/dev/null
+
+# 4. Originalen Index übernehmen → gestagte Änderungen bleiben exakt erhalten
+wt_gitdir=$(git -C "$repo/$wt_dir" rev-parse --absolute-git-dir)
+mv -f "$repo/.bare/index" "$wt_gitdir/index"
+
+# 5. Arbeitsdateien (inkl. versteckter) in den Worktree verschieben
+shopt -s dotglob nullglob
+for entry in "$tmp"/*; do
+  mv "$entry" "$repo/$wt_dir/"
+done
+shopt -u dotglob nullglob
+rmdir "$tmp"
+
+trap - ERR
+
+# --- Kontrolle -------------------------------------------------------------
+echo
+echo "Fertig."
+git -C "$repo" worktree list
+echo
+git -C "$repo/$wt_dir" status --short --branch | head -20
+echo
+echo "Neue Worktrees jetzt so anlegen:"
+echo "  cd $repo && git worktree add <name> -b <branch> origin/HEAD"
+if [[ -n ${TMUX:-} ]] && tmux list-panes -a -F '#{pane_current_path}' | grep -qF "$repo"; then
+  echo
+  echo "Achtung: offene tmux-Panes in $repo zeigen auf den alten Pfad – neu öffnen bzw. cd."
+fi
