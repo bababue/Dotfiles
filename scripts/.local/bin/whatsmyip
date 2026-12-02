@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Zeigt lokale und öffentliche IP-Adresse.
+set -uo pipefail
+
+local_ip=""
+case "$(uname -s)" in
+  Darwin)
+    interface=$(route -n get default 2>/dev/null | awk '/interface:/{print $2; exit}')
+    [[ -n $interface ]] && local_ip=$(ifconfig "$interface" 2>/dev/null | awk '$1 == "inet" {print $2; exit}')
+    ;;
+  Linux)
+    local_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}')
+    ;;
+esac
+
+public_ip=$(curl -fsS --max-time 5 https://ipecho.net/plain 2>/dev/null)
+
+printf 'Local IP:  %s\n' "${local_ip:-unavailable}"
+printf 'Public IP: %s\n' "${public_ip:-unavailable}"
