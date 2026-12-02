@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Startet das Kassenbon-Projekt in seiner venv (Abhängigkeiten werden aktualisiert).
+set -euo pipefail
+
+dir="${KASSENBON_DIR:-$HOME/kassenbon}"
+
+if [[ ! -d $dir ]]; then
+  echo "kassenbon: Projektordner $dir nicht gefunden (KASSENBON_DIR setzen?)" >&2
+  exit 1
+fi
+
+cd "$dir"
+[[ -d .venv ]] || python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt --quiet
+exec .venv/bin/python main.py "$@"

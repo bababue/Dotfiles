@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Aktiviert Touch ID für sudo auf macOS über /etc/pam.d/sudo_local
+# (überlebt macOS-Updates, im Gegensatz zu Änderungen an /etc/pam.d/sudo).
+# Ist pam-reattach installiert (brew install pam-reattach), funktioniert
+# Touch ID damit auch innerhalb von tmux.
+set -euo pipefail
+
+if [[ $(uname -s) != Darwin ]]; then
+  echo "setup-touchid: nur für macOS" >&2
+  exit 1
+fi
+
+target=/etc/pam.d/sudo_local
+reattach=/opt/homebrew/lib/pam/pam_reattach.so
+
+desired="# sudo_local: local config file which survives system update and is included for sudo
+# managed by dotfiles/scripts/setup-touchid"
+if [[ -f $reattach ]]; then
+  desired+="
+auth       optional       $reattach ignore_ssh"
+fi
+desired+="
+auth       sufficient     pam_tid.so"
+
+if [[ -f $target ]] && [[ "$(grep -v '^#' "$target")" == "$(grep -v '^#' <<<"$desired")" ]]; then
+  echo "Touch ID für sudo ist bereits aktiv."
+  [[ -f $reattach ]] || echo "Tipp: 'brew install pam-reattach' und erneut ausführen, damit Touch ID auch in tmux geht."
+  exit 0
+fi
+
+echo "Schreibe $target (Passwort benötigt) ..."
+printf '%s\n' "$desired" | sudo tee "$target" >/dev/null
+sudo chmod 444 "$target"
+echo "Touch ID für sudo aktiviert."
+[[ -f $reattach ]] || echo "Tipp: 'brew install pam-reattach' und erneut ausführen, damit Touch ID auch in tmux geht."

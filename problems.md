@@ -1,3 +1,2 @@
 - autocomplete/telescope für versteckte ordner
 - neue tabs langsam tmux
--

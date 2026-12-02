@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Entpackt beliebige Archive: extract <datei> [<datei> ...]
+set -euo pipefail
+shopt -s nocasematch
+
+if (( $# == 0 )); then
+  echo "Usage: extract <archiv> [<archiv> ...]" >&2
+  exit 1
+fi
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || { echo "extract: '$1' wird für $2 benötigt" >&2; return 1; }
+}
+
+status=0
+for file in "$@"; do
+  if [[ ! -f $file ]]; then
+    echo "extract: '$file' ist keine Datei" >&2
+    status=1
+    continue
+  fi
+
+  case "$file" in
+    *.tar.gz|*.tgz)   tar -xzf "$file" ;;
+    *.tar.bz2|*.tbz2) tar -xjf "$file" ;;
+    *.tar.xz|*.txz)   tar -xJf "$file" ;;
+    *.tar.zst)        need zstd "$file" && zstd -dc "$file" | tar -xf - ;;
+    *.tar)            tar -xf "$file" ;;
+    *.zip|*.jar)      need unzip "$file" && unzip -q "$file" ;;
+    *.7z)             need 7z "$file" && 7z x "$file" ;;
+    *.rar)            need unrar "$file" && unrar x "$file" ;;
+    *.gz)             gunzip -k "$file" ;;
+    *.bz2)            bunzip2 -k "$file" ;;
+    *.xz)             unxz -k "$file" ;;
+    *.zst)            need zstd "$file" && zstd -d "$file" ;;
+    *)                echo "extract: unbekanntes Format: $file" >&2; status=1; continue ;;
+  esac || status=1
+done
+
+exit $status
