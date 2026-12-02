@@ -1,7 +1,6 @@
 [user]
-	name = 'bababue'
-	email = '<>'
-	username = bababue
+	name = bababue
+	email = <>
 
 [init]
 	defaultBranch = master

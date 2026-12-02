@@ -63,12 +63,6 @@ case `uname` in
   ;;
 esac
 
-if [ -n "$WSLENV" ]; then # WSL-only commands
-    alias ssh='ssh.exe'
-    alias ssh-add='ssh-add.exe'
-    git config --global core.sshCommand ssh.exe
-fi
-
 #ZSH Plugins
 zinit light zsh-users/zsh-syntax-highlighting
 zinit light zsh-users/zsh-completions
@@ -184,3 +178,5 @@ alias pwf='readlink -f '
 export EDITOR=nvim
 export VISUAL=nvim
 
+# Use Emacs key bindings regardless of the configured editor.
+bindkey -e

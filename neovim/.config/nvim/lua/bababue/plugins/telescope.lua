@@ -15,9 +15,9 @@ return {
 						["<C-j>"] = require("telescope.actions").move_selection_next, -- move to next result
 					},
 				},
-				extentions = {
-					fzf = {},
-				},
+			},
+			extensions = {
+				fzf = {},
 			},
 		})
 

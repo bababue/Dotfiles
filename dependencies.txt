@@ -7,7 +7,7 @@ tmux
 stow
 fzf
 trash-cli
-neofetch
+fastfetch
 git-delta
 tldr
 ncdu
