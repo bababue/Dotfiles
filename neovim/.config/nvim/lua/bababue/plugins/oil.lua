@@ -11,6 +11,8 @@ return {
 				["<C-l>"] = false,
 				["gl"] = "actions.refresh",
 			},
+
+			delete_to_trash = true,
 			view_options = {},
 		})
 		vim.keymap.set("n", "-", "<CMD>Oil<CR>", { desc = "Open parent directory in file explorer" })
