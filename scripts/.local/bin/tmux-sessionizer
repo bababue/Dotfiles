@@ -5,57 +5,40 @@
 #   tmux-sessionizer <ordner>  -> direkt diesen Ordner öffnen
 # Suchordner über TS_SEARCH_PATHS (durch Leerzeichen getrennt) überschreibbar.
 #
-# Git-Worktrees: Bei Repos mit Worktrees (z.B. Bare-Layout aus git-to-bare)
-# wird statt des Repo-Ordners jeder Worktree einzeln angeboten. Die Session
-# heißt dann "<repo>/<worktree>", z.B. "projekt/feature-x".
+# Git-Worktrees: Bei Repos mit Worktrees wird jeder Worktree einzeln angeboten,
+# die Session heißt dann "<repo>/<worktree>", z.B. "projekt/feature-x".
 set -euo pipefail
 
 # Läuft auch aus einem tmux-Popup heraus, dessen PATH Homebrew evtl. nicht kennt
 PATH="/opt/homebrew/bin:$PATH"
 
 read -r -a search_paths <<<"${TS_SEARCH_PATHS:-$HOME/Developer}"
-extra_dirs=("$HOME/dotfiles")
 
-# Gibt die Worktree-Ordner eines Repos aus (ohne den Bare-Eintrag).
-worktrees_of() {
-  git -C "$1" worktree list --porcelain 2>/dev/null | awk '
-    /^worktree / { path = substr($0, 10); bare = 0; next }
-    /^bare$/     { bare = 1; next }
-    /^$/         { if (path != "" && !bare) print path; path = "" }
-    END          { if (path != "" && !bare) print path }'
-}
-
-# Ein Kandidat pro Zeile: normale Ordner direkt, Repos mit Worktrees aufgefächert.
-# git wird nur aufgerufen, wenn es überhaupt Worktrees gibt (hält fzf schnell).
+# Ein Kandidat pro Zeile; Repos mit Worktrees werden aufgefächert (ohne Bare-Eintrag).
 list_candidates() {
-  local dir wts
-  while IFS= read -r dir; do
-    if [[ -d $dir/.bare/worktrees || -d $dir/.git/worktrees ]]; then
-      wts=$(worktrees_of "$dir")
-      if [[ -n $wts ]]; then
-        printf '%s\n' "$wts"
-        continue
+  local dir
+  find "${search_paths[@]}" -mindepth 1 -maxdepth 1 -type d -not -name '.*' 2>/dev/null |
+    while IFS= read -r dir; do
+      if [[ -d $dir/.bare/worktrees || -d $dir/.git/worktrees ]]; then
+        git -C "$dir" worktree list --porcelain | awk '
+          /^worktree / { p = substr($0, 10) }
+          /^bare$/     { p = "" }
+          /^$/         { if (p) print p; p = "" }
+          END          { if (p) print p }'
+      else
+        printf '%s\n' "$dir"
       fi
-    fi
-    printf '%s\n' "$dir"
-  done < <(
-    find "${search_paths[@]}" -mindepth 1 -maxdepth 1 -type d -not -name '.*' 2>/dev/null
-    printf '%s\n' "${extra_dirs[@]}"
-  )
+    done
 }
 
-# Session-Name: "<repo>/<worktree>" für verknüpfte Worktrees, sonst der Ordnername.
+# Session-Name: "<repo>/<worktree>" für Worktrees, sonst der Ordnername.
 session_name() {
-  local dir=$1 name common repo
-  name=$(basename "$dir")
-  # Eigener Worktree, falls .git eine Datei ist (gitdir-Verweis) – oder im Bare-Layout
-  if [[ -f $dir/.git ]] && common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  local name common repo
+  name=$(basename "$1")
+  if [[ -e $1/.git ]] && common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
     repo=$(basename "$(dirname "$common")")
-    # Bare-Layout-Wurzel selbst (projekt/.git -> ./.bare) nicht doppelt benennen
-    if [[ $(cd "$dir" && pwd -P) != $(cd "$(dirname "$common")" && pwd -P) ]]; then
-      # Geschwister-Worktrees wie "projekt-feature-x" nicht zu "projekt/projekt-feature-x" machen
-      [[ $name == "$repo"* ]] || name="$repo/$name"
-    fi
+    # Hauptordner ("projekt") und Geschwister-Worktrees ("projekt-feature-x") bleiben unverändert
+    [[ $name == "$repo"* ]] || name="$repo/$name"
   fi
   # tmux erlaubt keine Punkte oder Doppelpunkte in Session-Namen
   printf '%s' "$name" | tr '.:' '__'
@@ -66,21 +49,17 @@ if (( $# > 0 )); then
 else
   selected=$(
     list_candidates | sed "s|^$HOME|~|" | sort -u | fzf --prompt='  ' --pointer='▌' --reverse \
-          --info=inline-right --no-scrollbar --no-separator \
-          --color='bg:-1,bg+:237,fg:246,fg+:223,hl:214,hl+:214' \
-          --color='prompt:142,pointer:208,info:239,gutter:-1,query:223,border:239'
+      --info=inline-right --no-scrollbar --no-separator \
+      --color='bg:-1,bg+:237,fg:246,fg+:223,hl:214,hl+:214,prompt:142,pointer:208,info:239,gutter:-1,query:223,border:239'
   ) || exit 0
-  selected="${selected/#\~/$HOME}"
+  selected=${selected/#\~/$HOME}
 fi
 
 [[ -d $selected ]] || { echo "tmux-sessionizer: '$selected' ist kein Ordner" >&2; exit 1; }
 selected=$(cd "$selected" && pwd)
-
 name=$(session_name "$selected")
 
-if ! tmux has-session -t "=$name" 2>/dev/null; then
-  tmux new-session -d -s "$name" -c "$selected"
-fi
+tmux has-session -t "=$name" 2>/dev/null || tmux new-session -d -s "$name" -c "$selected"
 
 if [[ -n ${TMUX:-} ]]; then
   tmux switch-client -t "=$name"
